@@ -8,6 +8,23 @@ import { sendOrderNotification } from '../services/notificationService.js';
 
 const router = express.Router();
 
+function getDateFilterClause(dateRange, column = 'created_at') {
+  const clean = String(dateRange || '').trim().toLowerCase();
+  if (clean === 'today') {
+    return `${column} >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`;
+  }
+  if (clean === '7 days' || clean === '7days' || clean === '7d') {
+    return `${column} >= NOW() - INTERVAL '7 days'`;
+  }
+  if (clean === '30 days' || clean === '30days' || clean === '30d') {
+    return `${column} >= NOW() - INTERVAL '30 days'`;
+  }
+  if (clean === '1 year' || clean === '1year' || clean === '1y' || clean === 'year') {
+    return `${column} >= NOW() - INTERVAL '1 year'`;
+  }
+  return null;
+}
+
 // GET /api/orders/my-orders - fetch customer's order history by email or session
 router.get('/my-orders', async (req, res) => {
   try {
@@ -30,7 +47,7 @@ router.get('/my-orders', async (req, res) => {
 router.get('/', async (req, res) => {
   try {
     const user = req.user;
-    const { page, limit, email } = req.query;
+    const { page, limit, email, dateFilter, dateRange } = req.query;
 
     const isAdmin = Boolean(
       (user && (user.role === 'admin' || (user.email && user.email.toLowerCase().includes('admin')))) ||
@@ -49,6 +66,11 @@ router.get('/', async (req, res) => {
       }
       params.push(targetEmail);
       conditions.push(`LOWER(user_email) = $${params.length}`);
+    }
+
+    const dateClause = getDateFilterClause(dateFilter || dateRange, 'created_at');
+    if (dateClause) {
+      conditions.push(dateClause);
     }
 
     if (conditions.length > 0) {
@@ -87,17 +109,26 @@ router.get('/', async (req, res) => {
 
 router.get('/stats', async (req, res) => {
   try {
+    const dateRange = req.query.dateRange || req.query.dateFilter || null;
+    const dateClause = getDateFilterClause(dateRange, 'created_at');
+    const orderWhere = dateClause ? `WHERE ${dateClause}` : '';
+    const customerWhere = dateClause ? `WHERE ${dateClause}` : '';
+
+    const paidCondition = `LOWER(COALESCE(status, '')) NOT IN ('pending', 'cancelled', 'refunded', 'refund_initiated') AND LOWER(COALESCE(payment_status, '')) != 'unpaid'`;
+    const categoryWhere = dateClause ? `WHERE ${dateClause} AND ${paidCondition}` : `WHERE ${paidCondition}`;
+
     const [statsRows, recentOrders, customerCount] = await Promise.all([
       query(`
         SELECT 
           COUNT(*)::int AS total_orders,
-          COALESCE(SUM(total), 0)::numeric AS total_revenue,
-          COUNT(*) FILTER (WHERE LOWER(status) NOT IN ('delivered', 'cancelled'))::int AS active_orders,
-          ROUND(COALESCE(AVG(total), 0))::numeric AS avg_order_value
-        FROM public.orders;
+          COALESCE(SUM(total) FILTER (WHERE ${paidCondition}), 0)::numeric AS total_revenue,
+          COUNT(*) FILTER (WHERE LOWER(COALESCE(status, '')) NOT IN ('delivered', 'cancelled', 'refunded', 'refund_initiated', 'pending') AND LOWER(COALESCE(payment_status, '')) != 'unpaid')::int AS active_orders,
+          COUNT(*) FILTER (WHERE LOWER(COALESCE(status, '')) = 'pending' OR LOWER(COALESCE(payment_status, '')) = 'unpaid')::int AS pending_payment_orders
+        FROM public.orders
+        ${orderWhere};
       `),
-      query('SELECT * FROM public.orders ORDER BY created_at DESC LIMIT 50;'),
-      query('SELECT COUNT(*)::int AS count FROM public.customers;')
+      query(`SELECT * FROM public.orders ${categoryWhere} ORDER BY created_at DESC LIMIT 50;`),
+      query(`SELECT COUNT(*)::int AS count FROM public.customers ${customerWhere};`)
     ]);
 
     const stat = statsRows[0] || {};
@@ -106,7 +137,7 @@ router.get('/stats', async (req, res) => {
       totalOrders: Number(stat.total_orders) || 0,
       activeOrders: Number(stat.active_orders) || 0,
       totalCustomers: Number(customerCount[0]?.count) || 0,
-      avgOrderValue: Number(stat.avg_order_value) || 0,
+      pendingPaymentOrders: Number(stat.pending_payment_orders) || 0,
       orders: recentOrders
     });
   } catch (err) {

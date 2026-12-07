@@ -28,7 +28,7 @@ export default function AdminDashboard() {
     { label: 'Total Orders', value: stats.totalOrders.toLocaleString('en-IN'), icon: 'package_2', color: 'text-blue-600', bg: 'bg-blue-50', change: '+8.1%' },
     { label: 'Active Orders', value: stats.activeOrders.toLocaleString('en-IN'), icon: 'local_shipping', color: 'text-amber-600', bg: 'bg-amber-50', change: null },
     { label: 'Customers', value: stats.totalCustomers.toLocaleString('en-IN'), icon: 'group', color: 'text-purple-600', bg: 'bg-purple-50', change: '+5.3%' },
-    { label: 'Avg. Order Value', value: formatPrice(stats.avgOrderValue), icon: 'trending_up', color: 'text-secondary', bg: 'bg-secondary/10', change: '+2.1%' },
+    { label: 'Pending Payment Orders', value: (stats.pendingPaymentOrders ?? 0).toLocaleString('en-IN'), icon: 'pending_actions', color: 'text-orange-600', bg: 'bg-orange-50', change: null },
   ] : [];
 
   const categoryStats = (() => {
